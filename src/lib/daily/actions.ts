@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 
 import { requireUser } from "@/lib/auth/guards";
 import type { AuthUser } from "@/lib/auth/types";
-import { getEmployeeById } from "@/lib/employees/store";
+import { getEmployeeById, listEmployees } from "@/lib/employees/store";
 import {
   addPartTimeEntry,
   getOrCreateDailyEntries,
@@ -53,9 +54,12 @@ export async function saveDailyDayAction(
   }
 
   const entryIds = formData.getAll("entryId").map(String);
-  const existing = await getOrCreateDailyEntries(teamId, date);
 
   try {
+    const existing = await getOrCreateDailyEntries(teamId, date);
+    const roster = new Map(
+      (await listEmployees()).map((employee) => [employee.id, employee]),
+    );
     const entries = [];
     for (const entryId of entryIds) {
       const current = existing.find((entry) => entry.id === entryId);
@@ -79,7 +83,7 @@ export async function saveDailyDayAction(
         JSON.stringify(current.segments) !== JSON.stringify(segments);
 
       const rosterEmployee = current.employeeId
-        ? await getEmployeeById(current.employeeId)
+        ? roster.get(current.employeeId)
         : undefined;
 
       entries.push({
@@ -101,28 +105,17 @@ export async function saveDailyDayAction(
     revalidatePath("/admin/daily");
     revalidatePath("/");
     const team = teamBySlug(teamSlug);
-    const sheetsResult = await tryPushScheduleToSheets(date, [teamId]);
-
-    let sheetsNotice: DailyActionState["sheetsNotice"];
-    if (sheetsResult.status === "success") {
-      const dateLabel =
-        sheetsResult.dateCount != null
-          ? `${sheetsResult.dateCount} date${sheetsResult.dateCount === 1 ? "" : "s"}`
-          : "all saved dates";
-      sheetsNotice = {
-        type: "success",
-        message: `Google Sheets rebuilt with ${dateLabel} (${sheetsResult.rowCount} rows), including ${team?.name ?? "team"} for ${date}.`,
-      };
-    } else if (sheetsResult.status === "failed") {
-      sheetsNotice = {
-        type: "error",
-        message: "Schedule saved, but Google Sheets update failed. Try Sync all to Sheets.",
-      };
-    }
+    // Rebuilding every saved date blocks the button until the function times out.
+    after(() => tryPushScheduleToSheets(date, [teamId]));
 
     return {
       success: `Saved ${team?.name ?? "team"} schedule for ${date}.`,
-      sheetsNotice,
+      sheetsNotice: isGoogleSheetsConfigured()
+        ? {
+            type: "success",
+            message: "Google Sheets is updating in the background.",
+          }
+        : undefined,
     };
   } catch (error) {
     return {

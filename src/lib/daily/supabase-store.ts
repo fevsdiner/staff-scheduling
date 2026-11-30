@@ -101,9 +101,8 @@ async function insertEntries(entries: DailyEntry[]): Promise<void> {
   if (entries.length === 0) return;
 
   const supabase = createSupabaseAdminClient();
-
-  for (const entry of entries) {
-    const { error: scheduleError } = await supabase.from("daily_schedules").insert({
+  const { error: scheduleError } = await supabase.from("daily_schedules").insert(
+    entries.map((entry) => ({
       id: entry.id,
       schedule_date: entry.scheduleDate,
       team_id: entry.teamId,
@@ -114,27 +113,33 @@ async function insertEntries(entries: DailyEntry[]): Promise<void> {
       is_swap_off: entry.isSwapOff,
       source: entry.source,
       updated_at: entry.updatedAt,
-    });
+    })),
+  );
 
-    if (scheduleError) {
-      throw new Error(
-        `${scheduleError.message} (employee: ${entry.employeeName}). Run supabase/seed.sql on your Supabase project if teams/employees are missing.`,
-      );
-    }
+  if (scheduleError) {
+    throw new Error(
+      `${scheduleError.message}. Run supabase/seed.sql on your Supabase project if teams/employees are missing.`,
+    );
+  }
 
-    if (!entry.isOff && entry.segments.length > 0) {
-      const { error: segmentError } = await supabase.from("daily_schedule_segments").insert(
-        entry.segments.map((segment, index) => ({
+  const segmentRows = entries.flatMap((entry) =>
+    entry.isOff
+      ? []
+      : entry.segments.map((segment, index) => ({
           daily_schedule_id: entry.id,
           sort_order: index + 1,
           time_in: toDbTime(segment.timeIn),
           time_out: toDbTime(segment.timeOut),
         })),
-      );
+  );
 
-      if (segmentError) throw new Error(segmentError.message);
-    }
-  }
+  if (segmentRows.length === 0) return;
+
+  const { error: segmentError } = await supabase
+    .from("daily_schedule_segments")
+    .insert(segmentRows);
+
+  if (segmentError) throw new Error(segmentError.message);
 }
 
 function buildValidatedEntries(input: {
@@ -236,6 +241,36 @@ export async function listDailyEntriesForDate(
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return sortDailyEntries((data ?? []).map((row) => mapRow(row as ScheduleRow)));
+}
+
+/** Every saved daily row, paged past the PostgREST 1000-row cap. */
+export async function listAllDailyEntries(): Promise<DailyEntry[]> {
+  const supabase = createSupabaseAdminClient();
+  const pageSize = 1000;
+  const entries: DailyEntry[] = [];
+  let from = 0;
+  let previousFirstId = "";
+
+  for (;;) {
+    const { data, error } = await supabase
+      .from("daily_schedules")
+      .select(ENTRY_SELECT)
+      .order("schedule_date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (error) throw new Error(error.message);
+
+    const rows = (data ?? []) as ScheduleRow[];
+    const firstId = rows[0]?.id ?? "";
+    if (rows.length === 0 || firstId === previousFirstId) break;
+    previousFirstId = firstId;
+    entries.push(...rows.map((row) => mapRow(row)));
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return entries;
 }
 
 /** Distinct schedule dates that already have saved daily rows. */
