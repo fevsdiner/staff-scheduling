@@ -60,25 +60,23 @@ function entryToRow(date: string, dayName: string, entry: DailyEntry): string[] 
 }
 
 /** Data rows for one date and selected teams only, without the header row. */
+export function buildDataRowsFromEntries(
+  date: string,
+  entries: DailyEntry[],
+  teamIds: string[],
+): string[][] {
+  const allowedTeamIds = new Set(teamIds);
+  const dayName = format(parseISO(date), "EEEE");
+  return sortDailyEntries(entries.filter((entry) => allowedTeamIds.has(entry.teamId))).map(
+    (entry) => entryToRow(date, dayName, entry),
+  );
+}
+
 export async function buildDataRowsForDate(
   date: string,
   teamIds: string[],
 ): Promise<string[][]> {
-  const allowedTeamIds = new Set(teamIds);
-  const dayName = format(parseISO(date), "EEEE");
-  const rows: string[][] = [];
-
-  for (const team of TEAM_OPTIONS) {
-    if (!allowedTeamIds.has(team.id)) continue;
-
-    const allEntries = await listDailyEntriesForDate(date, team.id);
-    const teamEntries = sortDailyEntries(allEntries);
-    for (const entry of teamEntries) {
-      rows.push(entryToRow(date, dayName, entry));
-    }
-  }
-
-  return rows;
+  return buildDataRowsFromEntries(date, await listDailyEntriesForDate(date), teamIds);
 }
 
 /** Header + data rows for one date (used when seeding an empty sheet). */

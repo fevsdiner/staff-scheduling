@@ -1,8 +1,9 @@
 import { google } from "googleapis";
 
-import { listDailyEntriesForDate, listSavedScheduleDates } from "@/lib/daily/store";
+import { listAllDailyEntries } from "@/lib/daily/store";
 import {
   buildDataRowsForDate,
+  buildDataRowsFromEntries,
   SHEET_HEADER,
   sortSheetDataRows,
 } from "@/lib/sheets/build-rows";
@@ -107,16 +108,19 @@ export async function pushAllSavedSchedulesToSheets(): Promise<{
   rowCount: number;
 }> {
   const { sheets, spreadsheetId, tabName } = await getSheetsClient();
-  const dates = await listSavedScheduleDates();
-  const datesBeingUpdated = new Set(dates);
-  const refreshedRows: string[][] = [];
-
-  for (const date of dates) {
-    const entries = await listDailyEntriesForDate(date);
-    const teamIds = [...new Set(entries.map((entry) => entry.teamId))];
-    if (teamIds.length === 0) continue;
-    refreshedRows.push(...(await buildDataRowsForDate(date, teamIds)));
+  const entries = await listAllDailyEntries();
+  const byDate = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const rows = byDate.get(entry.scheduleDate) ?? [];
+    rows.push(entry);
+    byDate.set(entry.scheduleDate, rows);
   }
+  const dates = [...byDate.keys()].sort();
+  const datesBeingUpdated = new Set(dates);
+  const teamIds = [...new Set(entries.map((entry) => entry.teamId))];
+  const refreshedRows = dates.flatMap((date) =>
+    buildDataRowsFromEntries(date, byDate.get(date) ?? [], teamIds),
+  );
 
   const range = `${tabName}!A:J`;
   const existingResponse = await sheets.spreadsheets.values.get({

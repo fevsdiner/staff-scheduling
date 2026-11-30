@@ -44,6 +44,17 @@ export async function listDailyEntriesForDate(
   return demoStore.listDailyEntriesForDate(date, teamId);
 }
 
+export async function listAllDailyEntries(): Promise<DailyEntry[]> {
+  if (isSupabaseConfigured()) {
+    return supabaseStore.listAllDailyEntries();
+  }
+  const entries: DailyEntry[] = [];
+  for (const date of demoStore.listSavedScheduleDates()) {
+    entries.push(...demoStore.listDailyEntriesForDate(date));
+  }
+  return entries;
+}
+
 export async function listSavedScheduleDates(): Promise<string[]> {
   if (isSupabaseConfigured()) {
     return supabaseStore.listSavedScheduleDates();
